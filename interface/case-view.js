@@ -53,6 +53,8 @@ function evidenceCards(record) {
 async function showRecord(context) {
   const record = await context.request(pathOf(context.id));
   if (!context.active()) return;
+  const { handoverSection } = await import('./handover-view.js');
+  if (!context.active()) return;
   const actorName = context.catalog.staff.find(item => item.id === record.owner).name;
   const isOwner = context.actor === record.owner;
   const isOpen = record.phase === 'open';
@@ -81,7 +83,7 @@ async function showRecord(context) {
     actions(button('返回队列', () => context.open('queue')), button('处置历史', () => context.open('archive', record.id)),
       button('刷新案卷', () => context.open('case', record.id))),
     note(isOpen ? '待复核' : '已结案'), note(record.note),
-    el('div', { class: 'work-grid' }, timeline, el('aside', {}, evidenceCards(record), operations)),
+    el('div', { class: 'work-grid' }, timeline, el('aside', {}, evidenceCards(record), operations, handoverSection(context, record))),
   );
 }
 

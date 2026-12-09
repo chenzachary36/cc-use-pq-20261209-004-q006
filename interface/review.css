@@ -70,6 +70,11 @@ textarea { resize: vertical; width: 100%; margin-bottom: .5rem; }
 .caption p { overflow-wrap: anywhere; }
 .caption-label { font-size: .82rem; }
 .chosen { display: flex; gap: .45rem; flex-wrap: wrap; align-items: center; }
+#cold-queue { border-color: #956727; }
+.cold-item { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .4rem 0; }
+.cold-item span { flex: 1 1 12rem; overflow-wrap: anywhere; font-size: .88rem; }
+.handover { border-left: 4px solid #956727; }
+.handover.resolved { border-left-color: #6d7a5b; opacity: .92; }
 @media(max-width: 700px) {
   .work-grid { grid-template-columns: minmax(0, 1fr); }
   th, td { font-size: .88rem; }

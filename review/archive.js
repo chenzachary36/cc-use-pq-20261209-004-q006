@@ -9,8 +9,10 @@ export function emptyArchive() {
     schema: 1,
     seq: 0,
     nextCase: 1,
+    nextHandover: 1,
     captions: Object.fromEntries(programs.map(item => [item.id, []])),
     cases: [],
+    handovers: [],
     operations: {},
   };
 }
@@ -66,7 +68,7 @@ export class Archive {
       return structuredClone({ seq: known.seq, replayed: true, ...known.result });
     }
     const next = structuredClone(this.#data);
-    const result = structuredClone(apply(next));
+    const result = structuredClone(apply(next, next.seq + 1));
     next.seq++;
     next.operations[key] = { version, result, seq: next.seq };
     this.persist(this.path, next);

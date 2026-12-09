@@ -10,6 +10,12 @@ function recordOf(state, id) {
   return found;
 }
 
+function handoverOf(state, id) {
+  const found = state.handovers.find(item => item.id === id);
+  if (!found) throw absent('handover', '没有找到该离线补交材料');
+  return found;
+}
+
 function staleMarkers(state, record) {
   return record.evidence.flatMap(marker => {
     const current = currentCaption(state, record.program, marker.id);
@@ -18,7 +24,12 @@ function staleMarkers(state, record) {
 }
 
 function projection(state, record) {
-  return { ...record, stale: staleMarkers(state, record), programInfo: programOf(record.program) };
+  const handovers = state.handovers
+    .filter(item => item.case === record.id)
+    .map(pack => pack.status === 'pending'
+      ? { ...copy(pack), markers: refreshMarkers(state, record, pack.markers) }
+      : copy(pack));
+  return { ...record, stale: staleMarkers(state, record), programInfo: programOf(record.program), handovers };
 }
 
 function summary(state, record) {
@@ -27,6 +38,7 @@ function summary(state, record) {
     program: programOf(record.program), topic: topicOf(record.topic), priority: record.priority,
     opened: record.events[0].at, changed: record.events.at(-1).at,
     evidenceCount: record.evidence.length, staleCount: staleMarkers(state, record).length,
+    pendingHandovers: state.handovers.filter(item => item.case === record.id && item.status === 'pending').length,
     lastOutcome: record.decisions.at(-1)?.outcome ?? null,
   };
 }
@@ -68,6 +80,45 @@ function readInput(action, data) {
     case 'reopen': return { base: revision(data.base), note: text(data.note, '复核说明', 400) };
     default: throw invalid('action', '没有该办理方式');
   }
+}
+
+function evaluateMarkers(state, record, choice) {
+  if (!Array.isArray(choice) || choice.length < 1 || choice.length > 25) {
+    throw invalid('evidence', '离线补交须含 1 到 25 条片段');
+  }
+  const ids = new Set();
+  return choice.map(marker => {
+    const id = identify(marker?.id, '证据片段');
+    if (ids.has(id)) throw invalid('evidence', '同一片段不可重复');
+    ids.add(id);
+    const pinned = revision(marker.rev);
+    const entry = state.captions[record.program].find(item => item.id === id);
+    if (!entry) {
+      return { id, pinned, status: 'missing', current: null, snapshot: null };
+    }
+    const current = entry.versions.at(-1).rev;
+    const pinnedVersion = entry.versions.find(item => item.rev === pinned);
+    if (!pinnedVersion) {
+      return { id, pinned, status: 'unavailable', current, snapshot: null };
+    }
+    return {
+      id, pinned, current,
+      status: pinnedVersion.rev === current ? 'current' : 'superseded',
+      snapshot: copy(pinnedVersion),
+    };
+  });
+}
+
+function refreshMarkers(state, record, markers) {
+  return markers.map(marker => {
+    if (marker.status === 'missing') return marker;
+    const entry = state.captions[record.program].find(item => item.id === marker.id);
+    if (!entry) return { ...marker, status: 'missing', current: null, snapshot: null };
+    const current = entry.versions.at(-1).rev;
+    const pinnedVersion = entry.versions.find(item => item.rev === marker.pinned);
+    if (!pinnedVersion) return { ...marker, status: 'unavailable', current };
+    return { ...marker, current, status: pinnedVersion.rev === current ? 'current' : 'superseded' };
+  });
 }
 
 export class Board {
@@ -170,6 +221,79 @@ export class Board {
           break;
       }
       return { record: projection(state, record) };
+    });
+  }
+
+  handover(id) {
+    return this.archive.query(state => copy(handoverOf(state, id)));
+  }
+
+  deliverHandover(actor, id, body) {
+    reviewerOf(actor);
+    const base = revision(body.base);
+    const note = text(body.note, '离线说明', 400);
+    return this.archive.write(actor, body.request, 'handover-deliver', { id, base, note }, (state, seq) => {
+      const at = this.clock().toISOString();
+      const record = recordOf(state, id);
+      relevantPhase(record, 'open');
+      if (actor === record.owner) {
+        throw conflict('already-owned', '当前由你办理，请直接保存证据，无需离线补交');
+      }
+      const markers = evaluateMarkers(state, record, body.choice);
+      const pack = {
+        id: 'H' + state.nextHandover++, case: id, by: actor, status: 'pending',
+        baseRev: base, seq, note, markers, deliveredAt: at,
+        resolvedAt: null, resolvedBy: null, resolution: null, adoptedCaseRev: null,
+      };
+      state.handovers.push(pack);
+      return { handover: copy(pack), case: { id: record.id, rev: record.rev, owner: record.owner } };
+    });
+  }
+
+  resolveHandover(actor, packId, body) {
+    reviewerOf(actor);
+    const decision = body.decision;
+    if (!['accept', 'reject'].includes(decision)) throw invalid('decision', '请选择采纳或不采用');
+    const note = text(body.note, decision === 'accept' ? '采纳说明' : '不采用理由', 400);
+    return this.archive.write(actor, body.request, 'handover-resolve', { packId, decision, note }, (state, seq) => {
+      const at = this.clock().toISOString();
+      const pack = handoverOf(state, packId);
+      if (pack.status !== 'pending') {
+        throw conflict('handover-closed', '这份补交材料已经处理', { status: pack.status });
+      }
+      const record = recordOf(state, pack.case);
+      if (record.rev !== revision(body.base)) {
+        throw conflict('stale-case', '案卷已更新，请重新读取', { expected: revision(body.base), actual: record.rev });
+      }
+      relevantPhase(record, 'open');
+      if (actor !== record.owner) {
+        throw conflict('owner', '只有当前办理人可以处理补交材料', { owner: record.owner });
+      }
+      pack.markers = refreshMarkers(state, record, pack.markers);
+      if (decision === 'reject') {
+        pack.status = 'rejected';
+      } else {
+        const adopt = Array.isArray(body.choice) ? body.choice : pack.markers.map(marker => ({ id: marker.id, rev: marker.pinned }));
+        const usable = new Map(pack.markers.filter(marker => marker.status === 'current')
+          .map(marker => [marker.id, marker.pinned]));
+        for (const marker of adopt) {
+          identify(marker?.id, '采纳片段');
+          if (usable.get(marker.id) !== revision(marker.rev)) {
+            throw conflict('marker-unusable', '只有仍为当前版本的片段可以采纳，请核对后重新选择', { id: marker.id });
+          }
+        }
+        record.evidence = chooseEvidence(state, record, adopt);
+        event(record, 'annotate', actor, at, {
+          ids: record.evidence.map(item => ({ id: item.id, rev: item.rev })),
+          source: 'handover', handover: pack.id, origin: pack.by,
+        });
+        pack.adoptedCaseRev = record.rev;
+        pack.status = 'accepted';
+      }
+      pack.resolvedAt = at;
+      pack.resolvedBy = actor;
+      pack.resolution = note;
+      return { handover: copy(pack), record: projection(state, record) };
     });
   }
 

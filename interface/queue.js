@@ -8,6 +8,23 @@ const phase = document.querySelector('#phase');
 const catalog = JSON.parse(document.querySelector('#catalog').textContent);
 let controller;
 let dirty = false;
+const COLD_KEY = 'review-cold-queue';
+const coldList = () => {
+  try { return JSON.parse(localStorage.getItem(COLD_KEY)) ?? []; } catch { return []; }
+};
+const saveCold = items => localStorage.setItem(COLD_KEY, JSON.stringify(items));
+const dropCold = token => saveCold(coldList().filter(item => item.request !== token));
+const markCold = (token, conflict) => saveCold(coldList().map(item =>
+  item.request === token ? { ...item, conflict: conflict ?? null } : item));
+let coldRerender = () => {};
+async function coldBanner() {
+  if (!coldList().length) return document.querySelector('#cold-queue')?.remove();
+  const { renderCold } = await import('./handover-view.js');
+  renderCold({
+    form, activity, json, coldList, dropCold, markCold, coldBanner,
+    onDelivered: () => { dirty = true; coldRerender(); },
+  });
+}
 
 export async function json(path, signal, payload) {
   const request = payload === undefined ? { signal } : {
@@ -25,7 +42,9 @@ export async function json(path, signal, payload) {
 function row(item) {
   const tr = document.createElement('tr');
   const cells = [null, item.program.title, item.topic.label, item.priority === 'urgent' ? '加急' : '常规',
-    item.phase === 'closed' ? '已结案' : '待复核', item.staleCount ? item.staleCount + ' 项待重核' : item.evidenceCount + ' 项'];
+    item.phase === 'closed' ? '已结案' : '待复核',
+    (item.staleCount ? item.staleCount + ' 项待重核' : item.evidenceCount + ' 项') +
+    (item.pendingHandovers ? ' · ' + item.pendingHandovers + ' 份离线补交' : '')];
   for (const value of cells) tr.insertCell().textContent = value;
   const button = document.createElement('button');
   button.type = 'button';
@@ -62,6 +81,7 @@ async function show(view, id) {
   activity.textContent = '';
   const person = actor.value;
   const request = (path, payload) => json(path, signal, payload);
+  coldRerender = () => { if (!signal.aborted) show(view, id); };
   try {
     if (view === 'queue') {
       if (dirty) await refresh(signal);
@@ -77,7 +97,15 @@ async function show(view, id) {
         invalidate: () => { dirty = true; },
         write: (path, content, token = crypto.randomUUID()) => {
           dirty = true;
-          return request(path, { actor: person, request: token, ...content });
+          const payload = { actor: person, request: token, ...content };
+          return request(path, payload).catch(error => {
+            if (error.name === 'TypeError' &&
+                !coldList().some(item => item.request === token)) {
+              saveCold([...coldList(), { path, payload, request: token }]);
+              coldBanner();
+            }
+            throw error;
+          });
         },
         open: navigate,
       }, view);
@@ -119,4 +147,6 @@ window.addEventListener('pageshow', event => {
     syncLocation();
   }
 });
+window.addEventListener('online', coldBanner);
 syncLocation();
+coldBanner();

@@ -78,6 +78,50 @@ function verifyCase(record, index, nextCase) {
   insist(record.phase === phase && decisionIndex === record.decisions.length, '办理状态与历史不符');
 }
 
+const handoverStatuses = ['pending', 'accepted', 'rejected'];
+const markerStatuses = ['current', 'superseded', 'unavailable', 'missing'];
+
+function verifyHandovers(state) {
+  insist(Array.isArray(state.handovers) && Number.isInteger(state.nextHandover) &&
+    state.nextHandover > state.handovers.length, '离线补交材料编号不完整');
+  const seen = new Set();
+  for (const pack of state.handovers) {
+    insist(/^H[1-9]\d*$/.test(pack.id) && Number(pack.id.slice(1)) < state.nextHandover &&
+      !seen.has(pack.id), '补交材料编号重复');
+    seen.add(pack.id);
+    insist(idOf(state.cases, pack.case) && idOf(staff, pack.by), '补交材料归属不完整');
+    insist(handoverStatuses.includes(pack.status) && time(pack.deliveredAt) &&
+      Number.isInteger(pack.seq) && pack.seq >= 1 && pack.seq <= state.seq &&
+      typeof pack.note === 'string' && pack.note.length > 0 &&
+      Number.isInteger(pack.baseRev) && pack.baseRev >= 1, '补交材料信息非法');
+    insist(Array.isArray(pack.markers) && pack.markers.length && pack.markers.length <= 25, '补交片段为空或超限');
+    const ids = new Set();
+    for (const marker of pack.markers) {
+      insist(!ids.has(marker.id), '补交片段重复');
+      ids.add(marker.id);
+      insist(markerStatuses.includes(marker.status), '补交片段状态非法');
+      if (marker.status === 'missing') {
+        insist(marker.snapshot === null, '缺失片段不应附带内容');
+      } else {
+        const index = state.captions[state.cases.find(item => item.id === pack.case).program] ?? [];
+        const versions = index.find(item => item.id === marker.id)?.versions ?? [];
+        insist(versions.some(item => same(item, marker.snapshot)), '补交片段快照无法找回');
+      }
+      if (marker.status !== 'missing') insist(Number.isInteger(marker.pinned) && marker.pinned >= 1, '补交片段版本非法');
+    }
+    if (pack.status === 'pending') {
+      insist(pack.resolvedAt === null && pack.resolvedBy === null && pack.resolution === null &&
+        pack.adoptedCaseRev === null, '待处理材料不应有结论');
+    } else {
+      insist(time(pack.resolvedAt) && idOf(staff, pack.resolvedBy) &&
+        typeof pack.resolution === 'string' && pack.resolution.length > 0, '材料处理结论不完整');
+      if (pack.status === 'accepted') {
+        insist(Number.isInteger(pack.adoptedCaseRev) && pack.adoptedCaseRev >= 1, '采纳记录缺少案卷版本');
+      } else insist(pack.adoptedCaseRev === null, '不采用的材料不应记录采纳版本');
+    }
+  }
+}
+
 export function auditArchive(state) {
   insist(state?.schema === 1 && Number.isInteger(state.seq) && state.seq >= 0 &&
     Number.isInteger(state.nextCase) && state.nextCase > 0 && Array.isArray(state.cases) &&
@@ -89,6 +133,7 @@ export function auditArchive(state) {
     verifyCase(record, index, state.nextCase);
     seen.add(record.id);
   }
+  verifyHandovers(state);
   const sequences = new Set();
   for (const receipt of Object.values(state.operations)) {
     insist(typeof receipt.version === 'string' && Number.isInteger(receipt.seq) &&

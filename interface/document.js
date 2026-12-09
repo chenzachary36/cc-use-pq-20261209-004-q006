@@ -16,7 +16,8 @@ function entry(item) {
     <td>${escaped(item.topic.label)}</td>
     <td>${item.priority === 'urgent' ? '加急' : '常规'}</td>
     <td>${item.phase === 'closed' ? '已结案' : '待复核'}</td>
-    <td>${item.staleCount ? `<strong>${item.staleCount} 项待重核</strong>` : `${item.evidenceCount} 项`}</td>
+    <td>${item.staleCount ? `<strong>${item.staleCount} 项待重核</strong>` : `${item.evidenceCount} 项`}${
+      item.pendingHandovers ? ` · <strong>${item.pendingHandovers} 份离线补交</strong>` : ''}</td>
   </tr>`;
 }
 

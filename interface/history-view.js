@@ -21,7 +21,9 @@ export async function mount(context) {
     version(item.rev),
     eventLabels[item.type],
     context.catalog.staff.find(actor => actor.id === item.by).name,
-    item.note ?? '–',
+    item.source === 'handover'
+      ? '采纳 ' + context.catalog.staff.find(actor => actor.id === item.origin).name + ' 的离线材料 ' + item.handover
+      : (item.note ?? '–'),
     item.at,
   ]);
   context.root.replaceChildren(

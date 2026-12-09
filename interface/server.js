@@ -87,6 +87,19 @@ async function handleCase(board, request, response, url, id, action) {
   return json(response, 200, board.submit(input.actor, action, id, input));
 }
 
+async function handleHandover(board, request, response, id, handoverId, action) {
+  if (!handoverId) {
+    check(request, response, 'POST');
+    const input = await body(request);
+    const result = board.deliverHandover(input.actor, id, input);
+    return json(response, 200, result);
+  }
+  if (action !== 'resolve') throw absent('route', '未知入口');
+  check(request, response, 'POST');
+  const input = await body(request);
+  return json(response, 200, board.resolveHandover(input.actor, handoverId, input));
+}
+
 async function handleProgram(board, request, response, url, program, id, action) {
   if (request.method === 'POST' && !id) {
     const received = board.ingest(program, await body(request));
@@ -148,6 +161,8 @@ export async function serverOf(board, assets, logger = console) {
         check(request, response, 'GET');
         return json(response, 200, board.queue(filter(url)));
       }
+      const handoverPath = path.match(/^\/api\/cases\/(R[1-9]\d*)\/handovers(?:\/(H[1-9]\d*)(?:\/(resolve))?)?$/);
+      if (handoverPath) return await handleHandover(board, request, response, ...handoverPath.slice(1));
       const casePath = path.match(/^\/api\/cases\/(R[1-9]\d*)(?:\/([a-z]+))?$/);
       if (casePath) return await handleCase(board, request, response, url, ...casePath.slice(1));
       const captionPath = path.match(/^\/api\/programs\/([a-z-]+)\/captions(?:\/([a-z0-9-]+)(?:\/(compare|context))?)?$/);

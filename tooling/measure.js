@@ -33,6 +33,17 @@ export async function browserContext(browser) {
   return { context, page, cdp, requests };
 }
 
+// 路由级断网只作用于该浏览器上下文，不影响同浏览器另一个上下文里的本地会话。
+// 先注册常驻处理器并等待生效，再切换标志位，避免首次断网与写入竞争。
+export async function setContextOffline(context, offline) {
+  if (!context._reviewOffline) {
+    const state = { value: false };
+    context._reviewOffline = state;
+    await context.route('**', route => state.value ? route.abort('failed') : route.continue());
+  }
+  context._reviewOffline.value = offline;
+}
+
 export async function ready(page, view) {
   await page.waitForFunction(value => {
     const state = document.querySelector('#work')?.dataset.view;
